@@ -135,7 +135,9 @@ button.go:disabled{opacity:.5;cursor:wait}
 .row{flex:none}
 .row>*:nth-child(odd){background:rgba(0,0,0,.07)}
 .head>*:nth-child(5),.row>*:nth-child(5){justify-content:center;padding-left:0;padding-right:0}
-.row.asap{background:#000;color:#fff}
+.row.asap{background:#000;color:#FFF200}
+.row.asap .chk{color:#fff}
+.row.asap option{background:#000;color:#FFF200}
 .row.asap>*{background:none!important}
 .row.done{background:#cfcfcf;color:#8d8d8d}
 .row .chk{border-color:currentColor}
@@ -266,9 +268,15 @@ function daysUntil(iso){
 }
 const short=iso=>{const p=(iso||'').split('-');return p.length===3?p[1]+'.'+p[2]:''};
 const key=t=>(t.deadline||'9999')+' '+(t.time||'99:99');
+const doneKey=t=>(t.deadline||'0000')+' '+(t.time||'00:00');
 const sorted=()=>[...state.tasks].sort((a,b)=>{
   const x=a.status==='Kész',y=b.status==='Kész';
-  return x!==y?(x?1:-1):key(a).localeCompare(key(b));
+  if(x!==y) return x?1:-1;
+  if(x) return doneKey(b).localeCompare(doneKey(a));          // done: most recent on top
+  const da=a.deadline||'9999', db=b.deadline||'9999';
+  if(da!==db) return da.localeCompare(db);                    // by day
+  if(!!a.asap!==!!b.asap) return a.asap?-1:1;                 // ASAP first within the same day
+  return key(a).localeCompare(key(b));                        // then by hour
 });
 
 async function post(data){
@@ -822,8 +830,9 @@ const grow=ta=>{ ta.style.height='auto'; ta.style.height=ta.scrollHeight+'px'; }
 const wallEdited=()=>!!(wallTA&&wallTA.value.trim()!==wallSynced);
 const wallDiffers=()=>!!(wallTA&&wallTA.value.trim()!==((state.wall&&state.wall.text)||''));
 const saveCache=()=>{ try{ localStorage.setItem(CACHE_KEY,JSON.stringify(state)); }catch(e){} };
+const MAX_EMOJIS=10;
 function renderWall(){
-  const w=state.wall||{text:'',emojis:[]}, em=w.emojis||[];
+  const w=state.wall||{text:'',emojis:[]}, em=(w.emojis||[]).slice(0,MAX_EMOJIS);
   $('#wall').hidden=!ADMIN&&!w.text;
   if(ADMIN&&wallTA){
     if(document.activeElement!==wallTA&&!wallEdited()){ wallTA.value=w.text; wallSynced=w.text; grow(wallTA); }
@@ -843,7 +852,7 @@ async function react(em){
   const w=state.wall=state.wall||{text:'',emojis:[]};
   w.emojis=w.emojis||[];
   closeWall();
-  if(w.emojis.includes(em)) return;
+  if(w.emojis.includes(em)||w.emojis.length>=MAX_EMOJIS) return;   // above 10 nothing is shown or stored
   w.emojis.push(em); renderWall(); saveCache();
   try{ await post({action:'react',emoji:em}); }
   catch(e){ say('Nem sikerült elküldeni az emojit.'); load(); }
