@@ -279,10 +279,27 @@ const sorted=()=>[...state.tasks].sort((a,b)=>{
   return key(a).localeCompare(key(b));                        // then by hour
 });
 
-async function post(data){
-  const r=await fetch(API,{method:'POST',body:JSON.stringify(data)});
-  const j=await r.json();
-  if(!j.ok) throw new Error(j.error||'error');
+async function post(data,ms){
+  const ctl=new AbortController(), to=setTimeout(()=>ctl.abort(),ms||30000);
+  try{
+    const r=await fetch(API,{method:'POST',body:JSON.stringify(data),signal:ctl.signal});
+    const j=await r.json();
+    if(!j.ok) throw new Error(j.error||'error');
+  }finally{ clearTimeout(to); }
+}
+const newId=()=>(window.crypto&&crypto.randomUUID)?crypto.randomUUID():'t'+Date.now().toString(36)+Math.random().toString(36).slice(2,10);
+// adding a project is safe to repeat: the same id is never saved twice by the script
+async function postRetry(d,tries){
+  let err;
+  for(let i=0;i<tries;i++){
+    try{ await post(d,22000); return; }
+    catch(e){
+      err=e;
+      if(e.message==='wrong code'||e.message==='bad emoji') throw e;
+      if(i<tries-1){ say('Lassú a mentés, újrapróbálom…'); await new Promise(r=>setTimeout(r,1500)); }
+    }
+  }
+  throw err;
 }
 async function update(t,changes){
   Object.assign(t,changes); render();
@@ -673,9 +690,15 @@ $('#form').addEventListener('submit',async e=>{
     if(!ok) return;
     d.urgent=true;
   }
+  d.id=newId();
   b.disabled=true; b.textContent='…';
-  try{ await post(d); f.reset(); dd.clear(); tf.clear(); cbValidate(); setPresence(''); await load(); }
-  catch(err){ say('Nem sikerült elküldeni. Próbáld újra.'); }
+  try{
+    await postRetry(d,3);
+    state.tasks.push({id:d.id,client:d.client,name:d.name,manager:d.manager,deadline:d.deadline,asap:!!d.asap,time:d.time||'',status:'Még nem kezdtem el'});
+    render(); saveCache();
+    f.reset(); dd.clear(); tf.clear(); cbValidate(); setPresence(''); say('');
+    load();
+  }catch(err){ say('Nem sikerült elküldeni, a projekt nem mentődött el. Próbáld újra egy perc múlva.'); }
   b.disabled=false; b.textContent='MEHET';
 });
 
