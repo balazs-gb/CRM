@@ -279,13 +279,16 @@ const sorted=()=>[...state.tasks].sort((a,b)=>{
   return key(a).localeCompare(key(b));                        // then by hour
 });
 
+let writes=0, lastWrite=0, verifyT=null, staleT=null;
+function verifySoon(){ clearTimeout(verifyT); verifyT=setTimeout(()=>load(true),1500); }
 async function post(data,ms){
+  writes++;
   const ctl=new AbortController(), to=setTimeout(()=>ctl.abort(),ms||30000);
   try{
     const r=await fetch(API,{method:'POST',body:JSON.stringify(data),signal:ctl.signal});
     const j=await r.json();
     if(!j.ok) throw new Error(j.error||'error');
-  }finally{ clearTimeout(to); }
+  }finally{ clearTimeout(to); writes--; lastWrite=Date.now(); }
 }
 const newId=()=>(window.crypto&&crypto.randomUUID)?crypto.randomUUID():'t'+Date.now().toString(36)+Math.random().toString(36).slice(2,10);
 // adding a project is safe to repeat: the same id is never saved twice by the script
@@ -302,8 +305,8 @@ async function postRetry(d,tries){
   throw err;
 }
 async function update(t,changes){
-  Object.assign(t,changes); render();
-  try{ await post({action:'update',id:t.id,code:ADMIN,...changes}); say(''); }
+  Object.assign(t,changes); render(); saveCache();
+  try{ await post({action:'update',id:t.id,code:ADMIN,...changes}); say(''); verifySoon(); }
   catch(e){ say(e.message==='wrong code'?'Hibás admin kód, a státusz nem változott.':'Nem sikerült menteni. Próbáld újra.'); load(); }
 }
 
@@ -499,7 +502,7 @@ function askDelete(t,btn){
 }
 async function del(t){
   state.tasks=state.tasks.filter(x=>x.id!==t.id); render();
-  try{ await post({action:'delete',id:t.id,code:ADMIN}); say(''); }
+  try{ await post({action:'delete',id:t.id,code:ADMIN}); say(''); verifySoon(); }
   catch(e){ say(e.message==='wrong code'?'Hibás admin kód, a törlés nem sikerült.':'Nem sikerült törölni. Próbáld újra.'); load(); }
 }
 document.addEventListener('mousedown',e=>{ if(pop&&!pop.contains(e.target)&&!e.target.closest('.del')) closePop(); });
@@ -647,6 +650,7 @@ async function getJSON(url,tries,timeoutMs){
 async function load(poll){
   if(loading){ if(!poll) again=true; return; }
   loading=true;
+  const startedAt=Date.now();
   let j=null;
   try{
     j=await getJSON(API,poll?1:3,20000);
@@ -662,6 +666,11 @@ async function load(poll){
     }
   }
   loading=false;
+  if(j&&(writes>0||startedAt<lastWrite)){
+    // a save happened while this was loading, so the answer may be older than the save: do not show it, ask again shortly
+    clearTimeout(staleT); staleT=setTimeout(()=>load(true),1200);
+    j=null;
+  }
   if(j){
     state=j; failStreak=0;
     try{ localStorage.setItem(CACHE_KEY,JSON.stringify(j)); }catch(e){}
